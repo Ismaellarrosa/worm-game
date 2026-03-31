@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Worm Game</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #0a0a0a;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      min-height: 100dvh;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      gap: 12px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 420px;
+      padding: 0 8px;
+    }
+
+    .header h1 {
+      font-size: 20px;
+      font-weight: 700;
+      margin: 0;
+      letter-spacing: 1px;
+    }
+
+    .score {
+      font-size: 18px;
+      font-weight: 600;
+      color: #4ade80;
+    }
+
+    canvas {
+      border: 2px solid #333;
+      border-radius: 8px;
+      background: #111;
+      display: block;
+      max-width: 100%;
+      touch-action: none;
+    }
+
+    .overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      pointer-events: none;
+    }
+
+    .overlay.active { pointer-events: auto; }
+
+    .overlay h2 {
+      font-size: 28px;
+      margin: 0;
+    }
+
+    .overlay p {
+      font-size: 14px;
+      color: #aaa;
+      margin: 0;
+    }
+
+    .btn {
+      background: #4ade80;
+      color: #0a0a0a;
+      border: none;
+      padding: 14px 32px;
+      font-size: 16px;
+      font-weight: 700;
+      border-radius: 8px;
+      cursor: pointer;
+      min-height: 44px;
+      min-width: 44px;
+      touch-action: manipulation;
+    }
+
+    .btn:hover { background: #22c55e; }
+
+    .controls {
+      display: none;
+      gap: 4px;
+      max-width: 420px;
+    }
+
+    @media (max-width: 768px) and (pointer: coarse) {
+      .controls { display: grid; }
+    }
+
+    .controls {
+      grid-template-areas:
+        ".  up  ."
+        "left down right";
+      grid-template-columns: repeat(3, 64px);
+      grid-template-rows: repeat(2, 64px);
+      justify-content: center;
+    }
+
+    .ctrl-btn {
+      background: #222;
+      border: 1px solid #444;
+      color: #fff;
+      font-size: 24px;
+      border-radius: 10px;
+      min-height: 44px;
+      min-width: 44px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .ctrl-btn:active { background: #4ade80; color: #000; }
+
+    .ctrl-up    { grid-area: up; }
+    .ctrl-down  { grid-area: down; }
+    .ctrl-left  { grid-area: left; }
+    .ctrl-right { grid-area: right; }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="header">
+      <h1>WORM</h1>
+      <div class="score">Score: <span id="score">0</span></div>
+    </div>
+
+    <div style="position: relative; display: inline-block;">
+      <canvas id="game" width="400" height="400"></canvas>
+      <div class="overlay active" id="overlay">
+        <h2 id="overlayTitle">WORM</h2>
+        <p id="overlayMsg">Press Start or any arrow key</p>
+        <button class="btn" id="startBtn">Start</button>
+      </div>
+    </div>
+
+    <div class="controls" id="controls">
+      <button class="ctrl-btn ctrl-up" data-dir="up">&#9650;</button>
+      <button class="ctrl-btn ctrl-left" data-dir="left">&#9664;</button>
+      <button class="ctrl-btn ctrl-down" data-dir="down">&#9660;</button>
+      <button class="ctrl-btn ctrl-right" data-dir="right">&#9654;</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayMsg = document.getElementById('overlayMsg');
+    const startBtn = document.getElementById('startBtn');
+
+    const CELL = 20;
+    const COLS = canvas.width / CELL;
+    const ROWS = canvas.height / CELL;
+    const TICK_MS = 120;
+
+    let worm, direction, nextDirection, food, score, running, loop;
+
+    function init() {
+      const midX = Math.floor(COLS / 2);
+      const midY = Math.floor(ROWS / 2);
+      worm = [
+        { x: midX, y: midY },
+        { x: midX - 1, y: midY },
+        { x: midX - 2, y: midY }
+      ];
+      direction = 'right';
+      nextDirection = 'right';
+      score = 0;
+      scoreEl.textContent = '0';
+      placeFood();
+      running = true;
+      overlay.classList.remove('active');
+      clearInterval(loop);
+      loop = setInterval(tick, TICK_MS);
+    }
+
+    function placeFood() {
+      let pos;
+      do {
+        pos = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) };
+      } while (worm.some(s => s.x === pos.x && s.y === pos.y));
+      food = pos;
+    }
+
+    function tick() {
+      direction = nextDirection;
+      const head = { ...worm[0] };
+
+      if (direction === 'up') head.y--;
+      else if (direction === 'down') head.y++;
+      else if (direction === 'left') head.x--;
+      else if (direction === 'right') head.x++;
+
+      // Wall collision
+      if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) return gameOver();
+
+      // Self collision
+      if (worm.some(s => s.x === head.x && s.y === head.y)) return gameOver();
+
+      worm.unshift(head);
+
+      if (head.x === food.x && head.y === food.y) {
+        score++;
+        scoreEl.textContent = score;
+        placeFood();
+      } else {
+        worm.pop();
+      }
+
+      draw();
+    }
+
+    function draw() {
+      ctx.fillStyle = '#111';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Grid lines (subtle)
+      ctx.strokeStyle = '#1a1a1a';
+      ctx.lineWidth = 0.5;
+      for (let i = 0; i <= COLS; i++) {
+        ctx.beginPath(); ctx.moveTo(i * CELL, 0); ctx.lineTo(i * CELL, canvas.height); ctx.stroke();
+      }
+      for (let i = 0; i <= ROWS; i++) {
+        ctx.beginPath(); ctx.moveTo(0, i * CELL); ctx.lineTo(canvas.width, i * CELL); ctx.stroke();
+      }
+
+      // Worm
+      worm.forEach((seg, i) => {
+        const t = 1 - (i / worm.length) * 0.5;
+        ctx.fillStyle = `rgba(74, 222, 128, ${t})`;
+        ctx.beginPath();
+        ctx.roundRect(seg.x * CELL + 1, seg.y * CELL + 1, CELL - 2, CELL - 2, 4);
+        ctx.fill();
+      });
+
+      // Food
+      ctx.fillStyle = '#f87171';
+      ctx.beginPath();
+      ctx.arc(food.x * CELL + CELL / 2, food.y * CELL + CELL / 2, CELL / 2 - 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function gameOver() {
+      running = false;
+      clearInterval(loop);
+      overlayTitle.textContent = 'GAME OVER';
+      overlayMsg.textContent = `Score: ${score}`;
+      startBtn.textContent = 'Play Again';
+      overlay.classList.add('active');
+    }
+
+    // Keyboard
+    const OPPOSITES = { up: 'down', down: 'up', left: 'right', right: 'left' };
+    document.addEventListener('keydown', (e) => {
+      const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right' };
+      const dir = map[e.key];
+      if (!dir) return;
+      e.preventDefault();
+      if (!running) { init(); return; }
+      if (dir !== OPPOSITES[direction]) nextDirection = dir;
+    });
+
+    // Touch controls
+    document.querySelectorAll('.ctrl-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dir = btn.dataset.dir;
+        if (!running) { init(); return; }
+        if (dir !== OPPOSITES[direction]) nextDirection = dir;
+      });
+    });
+
+    // Swipe support
+    let touchStart = null;
+    canvas.addEventListener('touchstart', (e) => {
+      touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', (e) => {
+      if (!touchStart) return;
+      const dx = e.changedTouches[0].clientX - touchStart.x;
+      const dy = e.changedTouches[0].clientY - touchStart.y;
+      const absDx = Math.abs(dx), absDy = Math.abs(dy);
+      if (Math.max(absDx, absDy) < 20) return;
+
+      let dir;
+      if (absDx > absDy) dir = dx > 0 ? 'right' : 'left';
+      else dir = dy > 0 ? 'down' : 'up';
+
+      if (!running) { init(); return; }
+      if (dir !== OPPOSITES[direction]) nextDirection = dir;
+      touchStart = null;
+    }, { passive: true });
+
+    // Start button
+    startBtn.addEventListener('click', init);
+
+    // Initial draw
+    (function initialDraw() {
+      worm = [{ x: 10, y: 10 }, { x: 9, y: 10 }, { x: 8, y: 10 }];
+      food = { x: 15, y: 10 };
+      draw();
+    })();
+  </script>
+</body>
+</html>
